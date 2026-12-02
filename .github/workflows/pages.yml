@@ -19,12 +19,38 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+      - name: Build the site folder (only the portal page is published, never the SQL, README or workflow files)
+        run: |
+          mkdir site
+          cp index.html site/
+          printf 'User-agent: *\nDisallow: /\n' > site/robots.txt
+          touch site/.nojekyll
+          cat > site/_headers <<'HDR'
+          /*
+            X-Frame-Options: DENY
+            X-Content-Type-Options: nosniff
+            Referrer-Policy: no-referrer
+            Permissions-Policy: camera=(), microphone=(), geolocation=()
+            Strict-Transport-Security: max-age=31536000
+          HDR
+          python3 - <<'PY'
+          import re, hashlib, base64
+          p = 'site/index.html'
+          h = open(p, encoding='utf-8').read()
+          m = re.search(r'<script>(.*?)</script>', h, re.S)
+          assert m, 'inline script not found'
+          d = base64.b64encode(hashlib.sha256(m.group(1).encode('utf-8')).digest()).decode()
+          assert "script-src 'sha256-" in h, 'Content-Security-Policy line not found'
+          h = re.sub(r"script-src 'sha256-[^']*'", "script-src 'sha256-" + d + "'", h, count=1)
+          open(p, 'w', encoding='utf-8').write(h)
+          print('CSP script hash set to', d)
+          PY
       - name: Configure Pages
         uses: actions/configure-pages@v5
       - name: Upload site artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: .
+          path: site
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
