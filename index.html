@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-4un5Eo/0KOPySaWXdibBmF93ufIRCPURC4Y2kBfTIfc='; style-src 'unsafe-inline'; img-src data:; connect-src https://oatsttwmekgfoxcpjnin.supabase.co; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-g4dbrCINUg9Tl9jKioDztd1aJWvqrRgEYVsj9YhbRZQ='; style-src 'unsafe-inline'; img-src data:; connect-src https://oatsttwmekgfoxcpjnin.supabase.co; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="robots" content="noindex,nofollow">
 <title>PesaLog portal</title>
@@ -127,6 +127,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
     <section class="view" id="v-dev"><div class="card" id="devices"></div></section>
     <section class="view" id="v-more">
       <div class="card"><h2>Account</h2><div class="status">Signed in. Customer numbers are always masked here.</div><div class="tool" style="margin-top:10px"><button class="btn ghost hide" id="logout" type="button">Log out</button></div></div>
+      <div class="card" id="accounts"><h2>Devices and logins</h2><div class="status">Each phone signs in with its own login. Disabling a phone signs it out and stops it syncing until you enable it again.</div><div id="accList" style="margin-top:8px"></div></div>
       <div class="card"><h2>Alert settings</h2><div class="status">Alerts show on Home and as a bar on every page. These limits are saved in this browser.</div>
         <div class="set"><label class="f" for="a_off">Phone offline after (minutes)</label><input class="f" id="a_off" type="number" min="2" step="1" inputmode="numeric">
         <label class="f" for="a_air">Low airtime below (KES)</label><input class="f" id="a_air" type="number" min="0" step="any" inputmode="decimal">
@@ -139,7 +140,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
         <div class="btns"><button class="btn small" id="bkCsv" type="button">Payments (CSV)</button><button class="btn small ghost" id="bkJson" type="button">Full backup (JSON)</button></div>
         <div class="status" id="backupInfo" style="margin-top:8px"></div></div>
       <div class="card"><h2>How changes work</h2><div class="status">Retries, airtime checks and plan edits are sent to the phone, which double-checks them. Plan edits and offer forwarding wait for your approval on the phone. Phones sync about every 5 minutes.</div></div>
-      <div class="card"><h2>About</h2><div class="status">PesaLog Cloud portal V9.10</div></div>
+      <div class="card"><h2>About</h2><div class="status">PesaLog Cloud portal V9.11</div></div>
     </section>
     <nav class="nav" id="nav" aria-label="Sections"></nav>
   </div>
@@ -745,6 +746,38 @@ document.addEventListener("visibilitychange", () => { if(!document.hidden && get
 if(getSession()) showApp(); else showLogin();
 
 const h0=location.hash.slice(1); show(NAV.some(n=>n[0]===h0)?h0:"home");
+
+/* ---------- devices and logins (owner only, checked on the server) ---------- */
+async function loadAccounts(){
+  const box = $("accList"); if(!box) return;
+  try{
+    const rows = await api("rpc/pl_accounts", {method:"POST", body:"{}"});
+    box.textContent = "";
+    if(!rows || !rows.length){ box.appendChild(el("div","status","No phone logins are linked yet.")); return; }
+    rows.forEach(r => {
+      const card = el("div","dev");
+      const t = el("div",null,(r.disabled?"\u26D4 ":"\u2705 ")+(r.device_name||"Phone")+" \u00B7 "+(r.disabled?"Disabled":"Active")); t.style.fontWeight="700"; card.appendChild(t);
+      card.appendChild(el("div","status","Linked "+(r.linked_at?new Date(r.linked_at).toLocaleDateString():"")+" \u00B7 last sign-in "+(r.last_sign_in?ago(r.last_sign_in):"never")));
+      const b = el("button","btn small ghost",r.disabled?"Enable":"Disable"); b.type="button";
+      b.onclick = async () => {
+        const off = !r.disabled;
+        if(off && !confirm("Disable "+(r.device_name||"this phone")+"? It is signed out and cannot sync or run commands until you enable it again.")) return;
+        try{
+          const res = await api("rpc/pl_set_phone_disabled", {method:"POST", body:JSON.stringify({p_device_id:r.device_id, p_disabled:off})});
+          toast(res && res[0] && res[0].ok ? (off?"Phone disabled.":"Phone enabled.") : "Nothing changed.");
+        }catch(e){ toast(e.message); }
+        loadAccounts();
+      };
+      const btns = el("div","btns"); btns.appendChild(b); card.appendChild(btns);
+      box.appendChild(card);
+    });
+  }catch(e){
+    if(e.message==="login"){ showLogin(); return; }
+    box.textContent = ""; box.appendChild(el("div","status","Could not load the phone logins ("+e.message+")."));
+  }
+}
+const _showBase = show;
+show = function(k, status){ _showBase(k, status); if(k === "more") loadAccounts(); };
 </script>
 </body>
 </html>
