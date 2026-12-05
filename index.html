@@ -128,6 +128,16 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
     <section class="view" id="v-more">
       <div class="card"><h2>Account</h2><div class="status">Signed in. Customer numbers are always masked here.</div><div class="tool" style="margin-top:10px"><button class="btn ghost hide" id="logout" type="button">Log out</button></div></div>
       <div class="card" id="accounts"><h2>Devices and logins</h2><div class="status">Each phone signs in with its own login. Disabling a phone signs it out and stops it syncing until you enable it again.</div><div id="accList" style="margin-top:8px"></div></div>
+      <div class="card" id="smsRoute"><h2>Customer SMS sender</h2><div class="status">Choose one phone to send every customer SMS (payment received, package sent, failed, offers) from its own SIM. The other phones hand the SMS to it. That phone must be on, online and running PesaLog, and its SIM pays for the SMS. It can take up to a minute to go out. The customer number is erased from the cloud as soon as the phone picks it up, and it is never shown here.</div>
+        <label class="f" for="sr_dev" style="margin-top:8px">Customer SMS are sent by</label><select id="sr_dev" style="margin:4px 0 8px"></select>
+        <div id="sr_more" class="hide">
+          <label class="f" for="sr_sim">SIM on that phone</label><select id="sr_sim" style="margin:4px 0 8px"><option value="0">Its own setting</option><option value="1">SIM 1</option><option value="2">SIM 2</option></select>
+          <label class="f" for="sr_off">If that phone is offline</label><select id="sr_off" style="margin:4px 0 8px"><option value="self">The phone that took the payment sends it</option><option value="wait">Wait for it, then drop the SMS</option></select>
+          <div id="sr_waitbox"><label class="f" for="sr_wait">Send it from the other phone after waiting</label><select id="sr_wait" style="margin:4px 0 8px"></select></div>
+          <div id="sr_expbox" class="hide"><label class="f" for="sr_exp">Drop the SMS after</label><select id="sr_exp" style="margin:4px 0 8px"></select></div>
+        </div>
+        <div class="btns"><button class="btn small" id="sr_save" type="button">Save</button></div>
+        <div class="status" id="sr_status" style="margin-top:8px"></div></div>
       <div class="card"><h2>Alert settings</h2><div class="status">Alerts show on Home and as a bar on every page. These limits are saved in this browser.</div>
         <div class="set"><label class="f" for="a_off">Phone offline after (minutes)</label><input class="f" id="a_off" type="number" min="2" step="1" inputmode="numeric">
         <label class="f" for="a_air">Low airtime below (KES)</label><input class="f" id="a_air" type="number" min="0" step="any" inputmode="decimal">
@@ -140,7 +150,7 @@ button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid 
         <div class="btns"><button class="btn small" id="bkCsv" type="button">Payments (CSV)</button><button class="btn small ghost" id="bkJson" type="button">Full backup (JSON)</button></div>
         <div class="status" id="backupInfo" style="margin-top:8px"></div></div>
       <div class="card"><h2>How changes work</h2><div class="status">Retries, airtime checks and plan edits are sent to the phone, which double-checks them. Plan edits and offer forwarding wait for your approval on the phone. Phones sync about every 5 minutes.</div></div>
-      <div class="card"><h2>About</h2><div class="status">PesaLog Cloud portal V9.11</div></div>
+      <div class="card"><h2>About</h2><div class="status">PesaLog Cloud portal V9.12</div></div>
     </section>
     <nav class="nav" id="nav" aria-label="Sections"></nav>
   </div>
@@ -777,7 +787,63 @@ async function loadAccounts(){
   }
 }
 const _showBase = show;
-show = function(k, status){ _showBase(k, status); if(k === "more") loadAccounts(); };
+show = function(k, status){ _showBase(k, status); if(k === "more"){ loadAccounts(); loadSmsRoute(); } };
+/* ---------- customer SMS sender (saved in the sms_route table; the phones read it at every sync) ---------- */
+let smsRoute = null;
+function srOpts(sel, list, cur, unit){
+  sel.textContent = "";
+  const vals = list.slice(); if(cur!=null && vals.indexOf(cur)<0) vals.push(cur); vals.sort((a,b)=>a-b);
+  vals.forEach(v => { const o=document.createElement("option"); o.value=String(v); o.textContent = v>=60 && v%60===0 ? (v/60)+(v===60?" hour":" hours") : v+" minutes"; sel.appendChild(o); });
+  sel.value = String(cur);
+}
+function srToggle(){
+  const on = $("sr_dev").value !== "";
+  $("sr_more").classList.toggle("hide", !on);
+  const wait = $("sr_off").value === "wait";
+  $("sr_waitbox").classList.toggle("hide", wait);
+  $("sr_expbox").classList.toggle("hide", !wait);
+}
+function drawSmsRoute(){
+  const r = smsRoute || {sender_device:"", sender_name:"", sim:0, offline_mode:"self", wait_min:2, expire_min:30};
+  const dev = $("sr_dev"); dev.textContent = "";
+  const add = (v,t) => { const o=document.createElement("option"); o.value=v; o.textContent=t; dev.appendChild(o); };
+  add("", "Each phone sends its own");
+  devices.forEach(d => add(dkey(d.device_id), d.device_name || "Unnamed phone"));
+  if(r.sender_device && !devices.some(d => dkey(d.device_id)===r.sender_device)) add(r.sender_device, r.sender_name || "Saved phone");
+  dev.value = r.sender_device || "";
+  $("sr_sim").value = String(r.sim || 0);
+  $("sr_off").value = r.offline_mode === "wait" ? "wait" : "self";
+  srOpts($("sr_wait"), [1,2,3,5,10], r.wait_min || 2);
+  srOpts($("sr_exp"), [15,30,60,180], r.expire_min || 30);
+  srToggle();
+}
+async function loadSmsRoute(){
+  if(!$("sr_dev")) return;
+  try{
+    const r = await api("sms_route?select=*&limit=1");
+    smsRoute = (r && r[0]) || null;
+    drawSmsRoute();
+    $("sr_status").textContent = smsRoute ? "Last saved " + ago(smsRoute.updated_at) + "." : "Not set yet: each phone sends its own.";
+  }catch(e){
+    if(e.message==="login"){ showLogin(); return; }
+    drawSmsRoute();
+    $("sr_status").textContent = "Could not load this setting (" + e.message + "). Has sms_route_migration.sql been run in Supabase?";
+  }
+}
+$("sr_dev").onchange = srToggle;
+$("sr_off").onchange = srToggle;
+$("sr_save").onclick = async () => {
+  const dev = $("sr_dev").value, btn = $("sr_save");
+  const body = {sender_device: dev, sender_name: dev ? devName(dev) : "", sim: +$("sr_sim").value, offline_mode: $("sr_off").value, wait_min: +$("sr_wait").value, expire_min: +$("sr_exp").value};
+  btn.disabled = true;
+  try{
+    await api("sms_route?on_conflict=owner", {method:"POST", headers:{Prefer:"resolution=merge-duplicates,return=minimal"}, body:JSON.stringify(body)});
+    toast(dev ? "Saved. The phones pick it up within a minute." : "Saved. Each phone sends its own SMS.");
+    await loadSmsRoute();
+  }catch(e){ if(e.message==="login"){ showLogin(); } else toast(e.message); }
+  btn.disabled = false;
+};
+
 </script>
 </body>
 </html>

@@ -1,0 +1,7 @@
+-- Already applied to the live project (migration "pesalog_v9_10_phone_login_defaults"). Kept here as a record.
+-- Phone rows must carry the OWNER id; a phone with its own login has a different auth.uid(), so the default is now the owner of the linked phone.
+-- private.pl_owner_default(): coalesce(owner of the linked phone, auth.uid()). Set as the default on txn_sync, device_state, plans_sync, remote_jobs.
+-- public.pl_phones(): lists the phones of the caller's owner (owner login or linked phone) so a phone can offer "Forward offers to another phone".
+-- V9.11 (also already applied, migration "pesalog_v9_11_devices_and_logins"):
+-- public.pl_accounts(): owner-only list of linked phone logins with last sign-in.
+-- public.pl_set_phone_disabled(device_id, disabled): owner-only switch; disabling also ends that phone's sessions.
